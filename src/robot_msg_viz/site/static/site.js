@@ -11,7 +11,10 @@
   var themeBtn = document.querySelector(".theme-btn");
   if (themeBtn) {
     themeBtn.addEventListener("click", function () {
-      var next = root.dataset.theme === "dark" ? "light" : "dark";
+      // WHY no data-theme until a pick (2026-11-30): without one the CSS follows the OS live (data-ui's convention:
+      // prefers-color-scheme by default, <html data-theme> pins), so the first click flips what is showing now
+      var shown = root.dataset.theme || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+      var next = shown === "dark" ? "light" : "dark";
       root.dataset.theme = next;
       store("theme", next);
     });

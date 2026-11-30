@@ -1,7 +1,7 @@
 /* robot_msg_viz gallery: robotmsgs.com's calm docs look (robot_msgs/website/site/site.css), plus cards with
    screenshots, the Types / Use cases tabs and the viewer stage. Tokens first; the theme follows the OS until picked. */
 :root {
-  --bg: #fff; --bg-soft: #fafafa; --fg: #09090b; --fg2: #3f3f46; --muted: #71717a; --faint: #a1a1aa;
+  --bg: #fff; --bg-soft: #fafafa; --fg: #09090b; --fg2: #3f3f46; --muted: #71717a; --faint: #8b8b94;
   --border: #e4e4e7; --border-strong: #d4d4d8; --hover: #f4f4f5; --code-bg: #f6f6f8;
   --accent: #15803d; --accent-bg: rgba(21, 128, 61, 0.1);
   --stage: #f7f7f8; /* behind a still or the viewer: Rerun follows the OS theme, so this follows the page's */
@@ -11,6 +11,9 @@
   --mono: "Geist Mono", ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
   color-scheme: light;
 }
+/* WHY --faint is #8b8b94, not zinc-400 #a1a1aa (2026-11-30): faint text (types with no view yet, placeholders) was
+   2.5:1 on white, under the 3:1 floor data-ui/tools/theme_check.py holds every viewer to; this is the lightest grey
+   that clears it on --bg-soft. Faint text also carries no opacity on top, which would sink it under 3:1 again. */
 :root[data-theme="dark"] {
   --bg: #09090b; --bg-soft: #0e0e11; --fg: #fafafa; --fg2: #d4d4d8; --muted: #a1a1aa; --faint: #71717a;
   --border: #27272a; --border-strong: #3f3f46; --hover: #18181b; --code-bg: #101013;
@@ -45,7 +48,7 @@ code, pre, kbd { font-family: var(--mono); font-size: 0.875em; }
 .skip:focus { left: 8px; }
 .muted { color: var(--muted); }
 .small { font-size: 13px; }
-.ext { margin-left: 3px; font-size: 11px; opacity: 0.7; }
+.ext { margin-left: 3px; font-size: 11px; }
 
 /* header */
 .topbar { position: sticky; top: 0; z-index: 40; height: var(--header-h); border-bottom: 1px solid var(--border); background: color-mix(in srgb, var(--bg) 88%, transparent); backdrop-filter: blur(10px); }
@@ -63,6 +66,10 @@ code, pre, kbd { font-family: var(--mono); font-size: 0.875em; }
 .i-sun { display: none; }
 :root[data-theme="dark"] .i-sun { display: block; }
 :root[data-theme="dark"] .i-moon { display: none; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme]) .i-sun { display: block; }
+  :root:not([data-theme]) .i-moon { display: none; }
+}
 
 /* shell: sidebar | main */
 .shell { max-width: 1440px; margin: 0 auto; padding: 0 24px; display: grid; grid-template-columns: minmax(0, 1fr); }
@@ -85,7 +92,7 @@ body.docs .sidebar { display: block; position: sticky; top: var(--header-h); hei
 .sb-h { margin: 0 0 6px; font-size: 12px; font-weight: 600; letter-spacing: 0.02em; color: var(--fg); padding-left: 10px; }
 .sb-group ul { list-style: none; margin: 0; padding: 0; }
 .sb-group a, .sb-group li.off span { display: block; padding: 4px 10px; border-radius: 6px; font-size: 13.5px; color: var(--muted); text-decoration: none; }
-.sb-group li.off span { color: var(--faint); opacity: 0.6; cursor: default; }
+.sb-group li.off span { color: var(--faint); cursor: default; }
 .sb-group a:hover { color: var(--fg); background: var(--hover); }
 .sb-group a[aria-current="page"] { color: var(--fg); background: var(--hover); font-weight: 500; box-shadow: inset 2px 0 0 var(--accent); }
 .sb-empty { padding: 0 10px; color: var(--muted); font-size: 13px; }
@@ -194,7 +201,9 @@ a.chip:hover { background: var(--hover); border-color: var(--border-strong); }
 .card-link:focus-visible::after { outline: 2px solid var(--accent); outline-offset: -2px; }
 .card-sum { margin: 4px 0 0; color: var(--muted); font-size: 13px; line-height: 1.5; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
 .card.off { background: var(--bg-soft); }
-.card.off .thumb, .card.off .card-body { opacity: 0.55; }
+.card.off .thumb { opacity: 0.55; }
+/* WHY colour, not opacity, mutes the text: 0.55 opacity put the summary at 1.9:1, unreadable in either theme */
+.card.off .card-name, .card.off .card-sum, .card.off .badge { color: var(--faint); }
 .card.off .thumb { filter: grayscale(1); }
 
 /* entry page */
