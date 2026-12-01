@@ -31,7 +31,7 @@ def test_the_document_has_foxglove_3_6_1_keys_and_a_binary_mosaic():
     assert joints["second"]["splitPercentage"] == pytest.approx(66.67)  # 2 of 2+1
     plot_id = joints["first"]
     plot = doc["configById"][plot_id]
-    assert plot_id.startswith("Plot!") and plot["foxglovePanelTitle"] == "elbow °"
+    assert plot_id.startswith("Plot!") and plot["foxglovePanelTitle"] == plot["lichtblickPanelTitle"] == "elbow °"
     assert plot["paths"][0] == {"value": "/servo/state.position.data[2].@degrees", "enabled": True,
                                 "timestampMethod": "receiveTime", "label": "measured"}
     assert plot["xAxisVal"] == "timestamp" and plot["legendDisplay"] == "floating"

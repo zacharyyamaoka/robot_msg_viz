@@ -48,7 +48,10 @@ def panel(kind: str, config: dict[str, Any] | None = None, title: str | None = N
     """Any Foxglove panel by its type name (PANEL_TYPES) and config; `title` is the panel's own title."""
     config = dict(config or {})
     if title:
+        # WHY both keys: Foxglove reads foxglovePanelTitle, Lichtblick (its MPL fork) reads lichtblickPanelTitle
+        # (found by robot_model_viz's levels session, 2026-11-30); each ignores the other's
         config["foxglovePanelTitle"] = title
+        config["lichtblickPanelTitle"] = title
     return {"panel": kind, "config": config}
 
 
