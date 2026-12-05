@@ -12,6 +12,7 @@ two are merged; `robot_msgs.viewers` can then point "rerun" at this package.
 
 from __future__ import annotations
 
+import json
 import re
 from functools import singledispatch
 from typing import Any
@@ -43,11 +44,14 @@ def log(msg: Any, name: str | None = None, *, recording: rr.RecordingStream) -> 
 
 
 def log_as_text(msg: Any, name: str, *, recording: rr.RecordingStream) -> None:
-    """The message itself, as robot_msgs' stock fallback shows any message it cannot draw (its repr, under
-    `/notes/<name>`), for a view that wants the raw message beside its own picture."""
-    stock.log.dispatch(object)(msg, name, recording=recording)
-    getattr(stock, "_PATHS", {}).pop(id(recording), None)  # WHY: as in log() above
-    getattr(stock, "_PATHS", {}).pop(id(getattr(recording, "_inner", None)), None)
+    """The whole message as text under `/notes/<name>`: the stock fallback's code block (robot_msgs' repr-as-text for a
+    message it cannot draw), holding the JSON `msg.save("x.json")` writes.
+
+    WHY the JSON and not the stock repr (2026-12-05): the repr is short on purpose and folds any tuple past six items to
+    "… N more", so a 7-waypoint action showed three; the raw message has to show every field of every element.
+    """
+    text = json.dumps(msg.to_dict(), indent=2)
+    recording.log(f"notes/{part(name)}", rr.TextDocument(f"```json\n{text}\n```", media_type="text/markdown"), static=True)
 
 
 def has_dedicated_logger(message_type: type) -> bool:

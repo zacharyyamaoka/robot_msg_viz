@@ -10,6 +10,7 @@ not one toggleable subtree), and a generated trajectory had no documented way on
 
 from __future__ import annotations
 
+import json
 import math
 
 import rerun as rr
@@ -123,7 +124,11 @@ def test_the_raw_message_sits_beside_the_table():
     spy = logged(action)
     raw = spy.at("notes/pick_message")
     assert raw, "no raw message under /notes/pick_message"
-    assert repr(action) in text_of(raw[0][1])
+    text = text_of(raw[0][1])
+    body = text.split("\n", 1)[1].rsplit("```", 1)[0]
+    assert WaypointAction.from_dict(json.loads(body)) == action, "the raw message must be the whole message, losslessly"
+    for w in action.waypoints:
+        assert f'"name": "{w.name}"' in text  # every waypoint, not the repr's first three and "… 8 more"
     views = viz.view_for(WaypointAction).views("pick")
     assert any(isinstance(v, rrb.TextDocumentView) and str(v.origin) == "/notes/pick_message" for v in views)
 
