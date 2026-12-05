@@ -4,7 +4,8 @@
   width as faint fingers, the approach as an arrow into the palm, coloured by score; one label.
 - Waypoint: the tool frame, the jaws when it sets a width, the moving target's velocity; one label.
 - WaypointAction: the tool path as arrows in order (blue at the start to orange at the end), a small
-  frame and the jaws at each waypoint, one numbered label per place the tool stops.
+  frame and a hover dot (every parameter) at each waypoint, the gripper at the width it holds there (all under
+  `grippers`, one toggle), one numbered label per place the tool stops, and a table of every waypoint's parameters.
 - NamedPose: a card (name, group, what it is for, each joint in degrees with its tolerance, why); a
   Cartesian pose also draws its tool frame, labelled, in the 3D scene.
 - AllowedCollisionMatrix: the matrix as a picture, each skipped pair coloured by its reason (class
@@ -261,12 +262,79 @@ def short_text(i: int, w: Waypoint) -> str:
     return text
 
 
+def held_widths(action: WaypointAction) -> list[float | None]:
+    """The jaw gap at each waypoint: its own `gripper_width`, else the one before it (`None` keeps the previous one),
+    else `None` until a waypoint first sets one."""
+    held, out = None, []
+    for w in action.waypoints:
+        held = w.gripper_width if w.gripper_width is not None else held
+        out.append(held)
+    return out
+
+
+def number(value: float | None, scale: float = 1.0, digits: int = 1) -> str:
+    return "" if value is None else f"{value * scale:.{digits}f}".replace("-", "−")
+
+
+def joint_names(action: WaypointAction) -> tuple[str, ...]:
+    return action.arm_joints + action.hand_joints
+
+
+def action_table(action: WaypointAction) -> str:
+    """One row per waypoint, every parameter the message carries (lengths in mm, angles in degrees)."""
+    names = joint_names(action)
+    joints_header = "joints (deg)" + (f": {', '.join(names)}" if names else "")
+    head = ["#", "name", "label", "motion", "x (mm)", "y (mm)", "z (mm)", "jaw (mm)", "effort (N)", "to get here (s)",
+            "dwell (s)", "blend (mm)", "max speed (m/s)", "moving target (m/s)", joints_header]
+    rows = ["| " + " | ".join(head) + " |", "|" + "---|" * len(head)]
+    held = held_widths(action)
+    for i, w in enumerate(action.waypoints):
+        p = xyz(w.pose)
+        jaw = number(w.gripper_width, 1e3) if w.gripper_width is not None else (f"({number(held[i], 1e3)})" if held[i] is not None else "")
+        moving = "" if w.target_velocity is None else f"{float(np.linalg.norm(w.target_velocity.as_array())):.3g}"
+        joints = "" if w.joints is None else ", ".join(number(q, DEG) for q in w.joints)
+        cells = [str(i), w.name, w.label or "", w.motion or "", number(p[0], 1e3), number(p[1], 1e3), number(p[2], 1e3), jaw,
+                 number(w.gripper_max_effort, 1.0, 3), number(w.duration, 1.0, 2), number(w.dwell or None, 1.0, 2),
+                 number(w.blend_radius or None, 1e3), number(w.max_speed, 1.0, 3), moving, joints]
+        rows.append("| " + " | ".join(cells) + " |")
+    notes = [f"**{len(action.waypoints)} waypoints** in `{action.header.frame_id or 'its frame'}`, tool `{action.tool_frame}`."]
+    notes.append("Jaw in brackets: held from the waypoint before (the message leaves it unset). Hover a waypoint's dot in the 3D view "
+                 "for the same values; hide the jaws with the eye on `grippers` in the blueprint panel.")
+    return "\n\n".join(["\n".join(rows), " ".join(notes)])
+
+
+def hover_values(i: int, w: Waypoint, held: float | None) -> rr.AnyValues:
+    """What a hover (or a click) on waypoint `i`'s dot shows: every parameter, in display units."""
+    p = xyz(w.pose)
+    values = {"index": i, "waypoint": w.name, "label": w.label or "", "x_mm": round(float(p[0]) * 1e3, 2),
+              "y_mm": round(float(p[1]) * 1e3, 2), "z_mm": round(float(p[2]) * 1e3, 2)}
+    if held is not None:
+        values["jaw_mm"] = round(held * 1e3, 2)
+    for field_name, value in (("motion", w.motion), ("effort_N", w.gripper_max_effort), ("to_get_here_s", w.duration),
+                              ("max_speed_m_s", w.max_speed)):
+        if value is not None:
+            values[field_name] = value
+    if w.dwell:
+        values["dwell_s"] = w.dwell
+    if w.blend_radius:
+        values["blend_mm"] = round(w.blend_radius * 1e3, 2)
+    if w.joints is not None:
+        values["joints_deg"] = [round(q * DEG, 2) for q in w.joints]
+    return rr.AnyValues(**values)
+
+
 @log.register
 def _(action: WaypointAction, name: str | None = None, *, recording: rr.RecordingStream) -> None:
-    base = f"world/{part(name or 'WaypointAction')}"
+    # WHY the table, the hover values and the grippers subtree (Zach, 2026-12-04: "a table with all of the other parameters
+    # associated with each waypoint, or show them on hover ... Also a toggle to show the gripper at each waypoint with its opening
+    # size"; his bam_msgs GraspPath drew Path + a gripper per waypoint): the grippers live under one entity, `grippers`, so its
+    # eye in the blueprint panel is the toggle; a waypoint that leaves the width unset is drawn at the width it holds there.
+    label = name or "WaypointAction"
+    base = f"world/{part(label)}"
     count = len(action.waypoints)
     colours = [ramp((START, END), i / max(count - 1, 1)) for i in range(count)]
     points = np.array([xyz(w.pose) for w in action.waypoints])
+    held = held_widths(action)
     moves = [i for i in range(count - 1) if np.linalg.norm(points[i + 1] - points[i]) > 1e-6]
     if moves:
         recording.log(f"{base}/path", rr.Arrows3D(
@@ -274,10 +342,13 @@ def _(action: WaypointAction, name: str | None = None, *, recording: rr.Recordin
             radii=0.0015, colors=[colours[i + 1] for i in moves],
         ), static=True)  # fmt: skip
     for i, w in enumerate(action.waypoints):
-        path = f"{base}/{i}_{part(w.name)}"
-        tool_frame(recording, path, w.pose, axes=0.025)
-        if w.gripper_width is not None:
-            jaws(recording, f"{path}/jaws", w.gripper_width, colours[i], 0.0018)
+        segment = f"{i}_{part(w.name)}"
+        tool_frame(recording, f"{base}/{segment}", w.pose, axes=0.025)
+        recording.log(f"{base}/points/{segment}", rr.Points3D([points[i]], radii=0.003, colors=[colours[i]]),
+                      hover_values(i, w, held[i]), static=True)  # fmt: skip
+        if held[i] is not None:
+            tool_frame(recording, f"{base}/grippers/{segment}", w.pose, axes=0.0)
+            jaws(recording, f"{base}/grippers/{segment}/jaws", held[i], colours[i], 0.0025 if w.gripper_width is not None else 0.0012)
     # WHY one arrow at the catch, not one per moving waypoint: a belt pick rides the target for several
     # waypoints and their arrows would bury the pick; the catch is where the generator syncs.
     moving = [i for i, w in enumerate(action.waypoints) if w.target_velocity is not None]
@@ -292,44 +363,66 @@ def _(action: WaypointAction, name: str | None = None, *, recording: rr.Recordin
                                                         labels=[text]), static=True)  # fmt: skip
     if catch is not None and action.waypoints[catch].target_velocity is not None:
         velocity_arrow(recording, f"{base}/target_velocity", points[catch], action.waypoints[catch].target_velocity)
+    recording.log(f"notes/{part(label)}", rr.TextDocument(action_table(action), media_type=rr.MediaType.MARKDOWN), static=True)
     origin_triad(recording, length=0.1)
 
 
+def action_views(name: str) -> list[rrb.View]:
+    """The 3D scene beside the per-waypoint table."""
+    return [*world(name), rrb.TextDocumentView(origin=f"/notes/{part(name)}", name=f"{name} waypoints")]
+
+
 def sample_action() -> WaypointAction:
-    """A pick off a moving belt and a place in a bin: 11 waypoints, the tool pointing down throughout."""
+    """A pick off a moving belt and a place in a bin: 11 waypoints, the tool pointing down throughout, the joint
+    targets a planner resolved (a 6-axis arm) and how each segment moves."""
     belt = Vector3(0.1, 0.0, 0.0)
     pick, place = math.radians(20.0), math.radians(-35.0)
 
     def at(x: float, y: float, z: float, yaw: float) -> Pose:
         return Pose.from_xyz_rpy(x, y, z, math.pi, 0.0, yaw)
 
+    def q(*degrees: float) -> tuple[float, ...]:
+        return tuple(math.radians(d) for d in degrees)
+
     return WaypointAction(
         tool_frame="tcp", header=Header(frame_id="world"), sync_target="close",
+        arm_joints=("shoulder_pan", "shoulder_lift", "elbow", "wrist_1", "wrist_2", "wrist_3"),
         waypoints=(
-            Waypoint(name="start", label="start", pose=at(0.25, 0.25, 0.40, 0.0)),
-            Waypoint(name="approach", label="approach", pose=at(0.45, -0.05, 0.25, pick), gripper_width=0.085,
-                     blend_radius=0.03, target_velocity=belt),
-            Waypoint(name="pre_grasp", label="pre_grasp", pose=at(0.45, -0.05, 0.10, pick), target_velocity=belt),
-            Waypoint(name="grasp", label="grasp", pose=at(0.45, -0.05, 0.045, pick), target_velocity=belt),
+            Waypoint(name="start", label="start", pose=at(0.25, 0.25, 0.40, 0.0), gripper_width=0.085,
+                     joints=q(45, -100, 90, -80, -90, 0)),
+            Waypoint(name="approach", label="approach", pose=at(0.45, -0.05, 0.25, pick),
+                     blend_radius=0.03, target_velocity=belt, motion="joint", joints=q(-6, -95, 105, -100, -90, -26)),
+            Waypoint(name="pre_grasp", label="pre_grasp", pose=at(0.45, -0.05, 0.10, pick), target_velocity=belt,
+                     motion="line", max_speed=0.25, joints=q(-6, -72, 118, -136, -90, -26)),
+            Waypoint(name="grasp", label="grasp", pose=at(0.45, -0.05, 0.045, pick), target_velocity=belt, motion="line",
+                     max_speed=0.10, joints=q(-6, -64, 120, -146, -90, -26)),
             Waypoint(name="close", label="close", pose=at(0.45, -0.05, 0.045, pick), gripper_width=0.058,
-                     gripper_max_effort=20.0, dwell=0.2, target_velocity=belt),
+                     gripper_max_effort=20.0, dwell=0.2, target_velocity=belt, joints=q(-6, -64, 120, -146, -90, -26)),
             Waypoint(name="lift", label="lift", pose=at(0.45, -0.05, 0.20, pick), target_velocity=belt,
-                     sync_at_target_time=True),
-            Waypoint(name="carry", label="carry", pose=at(0.10, -0.40, 0.30, place), blend_radius=0.05),
-            Waypoint(name="place", label="place", pose=at(0.10, -0.40, 0.12, place)),
-            Waypoint(name="release", label="release", pose=at(0.10, -0.40, 0.12, place), gripper_width=0.085),
-            Waypoint(name="retreat", label="retreat", pose=at(0.10, -0.40, 0.30, place)),
-            Waypoint(name="ready", label="ready", pose=at(0.25, 0.25, 0.40, 0.0)),
+                     sync_at_target_time=True, motion="line", max_speed=0.25, joints=q(-6, -82, 112, -120, -90, -26)),
+            Waypoint(name="carry", label="carry", pose=at(0.10, -0.40, 0.30, place), blend_radius=0.05, motion="joint",
+                     joints=q(-76, -90, 95, -95, -90, -41)),
+            Waypoint(name="place", label="place", pose=at(0.10, -0.40, 0.12, place), motion="line", max_speed=0.25,
+                     joints=q(-76, -70, 110, -130, -90, -41)),
+            Waypoint(name="release", label="release", pose=at(0.10, -0.40, 0.12, place), gripper_width=0.085,
+                     joints=q(-76, -70, 110, -130, -90, -41)),
+            Waypoint(name="retreat", label="retreat", pose=at(0.10, -0.40, 0.30, place), motion="line", max_speed=0.25,
+                     joints=q(-76, -90, 95, -95, -90, -41)),
+            Waypoint(name="ready", label="ready", pose=at(0.25, 0.25, 0.40, 0.0), motion="joint",
+                     joints=q(45, -100, 90, -80, -90, 0)),
         ),
     )  # fmt: skip
 
 
 register(TypeView(
     type=WaypointAction,
-    summary="The tool path in order (blue start to orange end) with a small frame, the jaws and a numbered label at each waypoint.",
+    summary="The tool path in order (blue start to orange end) with a dot, a frame and the gripper at its width at each "
+            "waypoint (the grippers one toggle), every parameter in a table beside it and on hover.",
     sample=sample_action,
-    views=world,
-    tags=("3d",),
+    views=action_views,
+    code="viz.show(action)                             # the request alone\n"
+         "viz.show(waypoints=action, generated=tcp)    # + the generated tool path (a PoseTrajectory) on the same scene",
+    tags=("3d", "text"),
 ))  # fmt: skip
 
 
