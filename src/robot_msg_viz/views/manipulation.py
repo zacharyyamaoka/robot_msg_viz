@@ -420,8 +420,8 @@ def scene_of(trajectory: WaypointTrajectory) -> WaypointAction:
     table and the hover values read the nested params themselves."""
     return WaypointAction(
         header=Header(frame_id=trajectory.frame_id), tool_frame=trajectory.params.tool_frame,
-        sync_target=trajectory.names[trajectory.sync_target_index()] if trajectory.sync_target_index() is not None else None,
-        waypoints=tuple(Waypoint(name=w.name, label=w.label, pose=w.pose.pose, gripper_width=w.params.hand.width,
+        sync_target=trajectory.labels[trajectory.sync_target_index()] if trajectory.sync_target_index() is not None else None,
+        waypoints=tuple(Waypoint(name=w.label, label=None if w.type is None else w.type.value, pose=w.pose.pose, gripper_width=w.params.hand.width,
                                  target_velocity=w.params.point.sync_velocity,
                                  sync_at_target_time=w.params.point.sync_at_target_time) for w in trajectory.waypoints),
     )  # fmt: skip
@@ -436,7 +436,7 @@ def trajectory_table(trajectory: WaypointTrajectory, held: list[float | None]) -
     p = trajectory.params
     arm_header = "arm joints (deg)" + (f": {', '.join(p.arm_joints)}" if p.arm_joints else "")
     hand_header = "hand joints (deg)" + (f": {', '.join(p.hand_joints)}" if p.hand_joints else "")
-    head = ["#", "name", "label", "shape", "x (mm)", "y (mm)", "z (mm)", "rx (deg)", "ry (deg)", "rz (deg)", "jaw (mm)",
+    head = ["#", "label", "type", "shape", "x (mm)", "y (mm)", "z (mm)", "rx (deg)", "ry (deg)", "rz (deg)", "jaw (mm)",
             "item (mm)", "approach angle", "effort (N)", "to get here (s)", "sleep (s)", "blend (mm)", "max speed (m/s)",
             "moving target (m/s)", "tol path/goal", "kp/kd scale", "own limits", arm_header, hand_header]  # fmt: skip
     rows = ["| " + " | ".join(head) + " |", "|" + "---|" * len(head)]
@@ -457,7 +457,7 @@ def trajectory_table(trajectory: WaypointTrajectory, held: list[float | None]) -
         own_limits = "yes" if arm.joint_limits is not None or hand.joint_limits is not None else ""
         arm_angles = "" if arm.joint_angles is None else ", ".join(number(q, DEG) for q in arm.joint_angles)
         hand_angles = "" if hand.joint_angles is None else ", ".join(number(q, DEG) for q in hand.joint_angles)
-        cells = [str(i), w.name, w.label or "", path.shape or "", number(position[0], 1e3), number(position[1], 1e3),
+        cells = [str(i), w.label, w.type or "", path.shape or "", number(position[0], 1e3), number(position[1], 1e3),
                  number(position[2], 1e3), number(r[0], DEG), number(r[1], DEG), number(r[2], DEG), jaw,
                  "" if grasp is None else number(grasp.object_width, 1e3), "" if grasp is None else f"{grasp.approach_angle:g}",
                  number(hand.max_effort, 1.0, 3), number(arm.duration, 1.0, 2), number(arm.sleep_sec or None, 1.0, 2),
@@ -477,7 +477,7 @@ def trajectory_hover(i: int, w, held: float | None) -> rr.AnyValues:
     point, arm, hand, path = w.params.point, w.params.arm, w.params.hand, w.params.path
     position = xyz(w.pose.pose)
     r = w.pose.pose.orientation.to_euler()
-    values = {"index": i, "waypoint": w.name, "label": w.label or "", "x_mm": round(float(position[0]) * 1e3, 2),
+    values = {"index": i, "waypoint": w.label, "type": w.type or "", "x_mm": round(float(position[0]) * 1e3, 2),
               "y_mm": round(float(position[1]) * 1e3, 2), "z_mm": round(float(position[2]) * 1e3, 2),
               "rx_deg": round(r[0] * DEG, 2), "ry_deg": round(r[1] * DEG, 2), "rz_deg": round(r[2] * DEG, 2)}  # fmt: skip
     if held is not None:
@@ -515,7 +515,7 @@ def _(trajectory: WaypointTrajectory, name: str | None = None, *, recording: rr.
     for i, w in enumerate(trajectory.waypoints):
         grasp = w.params.hand.grasp
         if grasp is not None:
-            item_square(recording, f"{base}/items/{i}_{part(w.name)}", w.pose.pose, grasp.object_width)
+            item_square(recording, f"{base}/items/{i}_{part(w.label)}", w.pose.pose, grasp.object_width)
     log_as_text(trajectory, message_name(label), recording=recording)  # the raw message is the trajectory's own
 
 
@@ -527,7 +527,7 @@ def sample_trajectory() -> WaypointTrajectory:
     grasp = GraspParams.for_item(0.025, object_id="vial")
     waypoints = []
     for w in trajectory.waypoints:
-        if w.params.label in ("pre_grasp", "close"):
+        if w.params.type in ("pre_grasp", "close"):
             hand = w.params.hand
             hand = HandParams(width=hand.width, max_effort=hand.max_effort, joint_angles=hand.joint_angles,
                               joint_limits=hand.joint_limits, grasp=grasp)

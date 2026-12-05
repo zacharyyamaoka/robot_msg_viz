@@ -45,19 +45,19 @@ def five_bar() -> WaypointTrajectory:
     return WaypointTrajectory(
         params=WaypointTrajectoryParams(arm_joints=("j1", "j2"), hand_joints=("claw",), sync_target="close"),
         waypoints=(
-            Waypoint(at(0.30, 0.0, 0.30), WaypointParams(name="start", label="start")),
+            Waypoint(at(0.30, 0.0, 0.30), WaypointParams(label="start", type="start")),
             Waypoint(at(0.40, 0.0, 0.10), WaypointParams(
-                name="approach", label="approach", arm=ArmParams(joint_angles=(0.1, -0.2)),
+                label="approach", type="approach", arm=ArmParams(joint_angles=(0.1, -0.2)),
                 hand=HandParams(width=0.04, joint_angles=(0.5,), grasp=GraspParams.for_item(0.025, approach_angle=1.0)),
                 path=PathParams(shape="PTP"))),
             Waypoint(at(0.40, 0.0, 0.02), WaypointParams(
-                name="close", label="close", point=PointParams().set_sync(0.1, (1, 0, 0)),
+                label="close", type="close", point=PointParams().set_sync(0.1, (1, 0, 0)),
                 arm=ArmParams(joint_limits=slow, tol=PathTolerance(path_tol=0.01, goal_tol=0.002),
                               joint_impedance=JointImpedance(kp_scale=(0.4, 0.4), kd_scale=(1.0, 1.0))),
                 hand=HandParams(width=0.0, max_effort=20.0, joint_angles=(0.2,), grasp=GraspParams.for_item(0.025)),
                 path=PathParams(shape="LIN", n_interpolation_points=3))),
             Waypoint(at(0.40, 0.0, 0.15), WaypointParams(
-                name="lift", label="lift", point=PointParams(sync_at_target_time=True), path=PathParams(shape="LIN"))),
+                label="lift", type="lift", point=PointParams(sync_at_target_time=True), path=PathParams(shape="LIN"))),
         ),
     )  # fmt: skip
 
@@ -84,6 +84,8 @@ def test_the_table_says_shape_and_shows_every_nested_param():
     trajectory = five_bar()
     table = text_of(logged(trajectory).at("notes/pick")[0][1])
     head = [cell.strip() for cell in table.splitlines()[0].strip("|").split("|")]
+    # WHY label + type (Zach, 2026-12-05): "the label is the human-readable thing, the type is the semantic meaning"
+    assert head[1:3] == ["label", "type"], head
     for header in ("shape", "x (mm)", "rx (deg)", "jaw (mm)", "item (mm)", "approach angle", "effort (N)", "to get here (s)",
                    "sleep (s)", "blend (mm)", "max speed (m/s)", "moving target (m/s)", "tol path/goal", "kp/kd scale",
                    "own limits"):
