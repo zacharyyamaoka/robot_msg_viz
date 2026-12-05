@@ -11,7 +11,8 @@
 #   The check step below still greps the result for local paths and e-mail addresses.
 # WHY --no-sources and robot_msgs from its GitHub commit: pyproject's [tool.uv.sources] points at /home/bam checkouts
 #   and its default "site" group pulls robot-dashboards from a checkout; neither exists on a runner. `uv pip install` reads
-#   no dependency groups. robot_msgs from the public commit 843ae33 (0.6.0 + Waypoint joints/motion/max_speed, the WaypointAction view) until it is on PyPI: the stream views
+#   no dependency groups. robot_msgs from the public commit 070a8cc (0.6.0 + the WaypointAction view's Waypoint joints/motion/max_speed + robot_msgs.trajectory's
+#   WaypointTrajectory with PathParams.shape, PointParams, GraspParams: the WaypointTrajectory view) until it is on PyPI: the stream views
 #   (ServoState/ServoCommand/Imu/Wrench/ImageTrajectory), the dataset nouns (Recording, Run, Dataset, RunComparison,
 #   DatasetComparison), the collision scene (0.5.0) and the fiducial messages (0.6.0) need its types; pinned to a commit so a robot_msgs push cannot change this run. Back to
 #   "robot-msgs[rerun]>=0.6.0" from PyPI once that release is out.
@@ -33,7 +34,7 @@ jobs:
       - run: uv venv --python 3.12
       - run: >-
           uv pip install --no-sources -e ".[test]"
-          "robot-msgs[rerun] @ git+https://github.com/zacharyyamaoka/robot_msgs@843ae3308a18fc5ff200dc3a467b9f5caf7fa750"
+          "robot-msgs[rerun] @ git+https://github.com/zacharyyamaoka/robot_msgs@070a8cc1e4cfd00a31a27ab5f95de86f54844ce2"
           "robot-dashboards @ git+https://github.com/zacharyyamaoka/robot_dashboards@8e3a0f2"
       - name: stills for the use cases
         run: |

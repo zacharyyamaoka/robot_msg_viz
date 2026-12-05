@@ -346,13 +346,24 @@ def hover_values(i: int, w: Waypoint, held: float | None) -> rr.AnyValues:
 
 @log.register
 def _(action: WaypointAction, name: str | None = None, *, recording: rr.RecordingStream) -> None:
+    held = held_widths(action)
+    hovers = [hover_values(i, w, held[i]) for i, w in enumerate(action.waypoints)]
+    draw_waypoints(action, name or "WaypointAction", hovers, action_table(action), recording=recording)
+    # WHY the raw message too (Zach, 2026-12-05: he wants to see the message itself): the stock text every message falls back
+    # to, so it reads the same as any type without a picture
+    log_as_text(action, message_name(name or "WaypointAction"), recording=recording)
+
+
+def draw_waypoints(action: WaypointAction, label: str, hovers: list[rr.AnyValues], table: str, *,
+                   recording: rr.RecordingStream) -> None:
+    """The scene both waypoint views share: path arrows, a hoverable frame per waypoint (`hovers[i]` on it), the grippers
+    subtree, the stop labels, the moving target's arrow, `table` under /notes/<label> and the origin triad."""
     # WHY the table, the hover values and the grippers subtree (Zach, 2026-12-04: "a table with all of the other parameters
     # associated with each waypoint, or show them on hover ... Also a toggle to show the gripper at each waypoint with its opening
     # size"; his bam_msgs GraspPath drew Path + a gripper per waypoint): the grippers live under one entity, `grippers`, so its
     # eye in the blueprint panel is the toggle; a waypoint that leaves the width unset is drawn at the width it holds there.
     # WHY a bare triad per waypoint, no dot (Zach, 2026-12-05: the balls "distract" him): a waypoint is a 6-DOF frame, so it is
     # drawn as one, and its hover values ride on the triad's arrows; the stop labels keep a zero-size anchor, a label and no ball.
-    label = name or "WaypointAction"
     base = f"world/{part(label)}"
     count = len(action.waypoints)
     colours = [ramp((START, END), i / max(count - 1, 1)) for i in range(count)]
@@ -367,7 +378,7 @@ def _(action: WaypointAction, name: str | None = None, *, recording: rr.Recordin
     for i, w in enumerate(action.waypoints):
         segment = f"{i}_{part(w.name)}"
         recording.log(f"{base}/{segment}", rr.Transform3D(translation=xyz(w.pose), quaternion=xyzw(w.pose)), triad(),
-                      hover_values(i, w, held[i]), static=True)  # fmt: skip
+                      hovers[i], static=True)  # fmt: skip
         if held[i] is not None:
             tool_frame(recording, f"{base}/grippers/{segment}", w.pose, axes=0.0)
             jaws(recording, f"{base}/grippers/{segment}/jaws", held[i], colours[i], 0.0025 if w.gripper_width is not None else 0.0012)
@@ -385,10 +396,7 @@ def _(action: WaypointAction, name: str | None = None, *, recording: rr.Recordin
                                                         show_labels=True), static=True)  # fmt: skip
     if catch is not None and action.waypoints[catch].target_velocity is not None:
         velocity_arrow(recording, f"{base}/target_velocity", points[catch], action.waypoints[catch].target_velocity)
-    recording.log(f"notes/{part(label)}", rr.TextDocument(action_table(action), media_type=rr.MediaType.MARKDOWN), static=True)
-    # WHY the raw message too (Zach, 2026-12-05: he wants to see the message itself): the stock text every message falls back
-    # to, so it reads the same as any type without a picture
-    log_as_text(action, message_name(label), recording=recording)
+    recording.log(f"notes/{part(label)}", rr.TextDocument(table, media_type=rr.MediaType.MARKDOWN), static=True)
     origin_triad(recording, length=0.1)
 
 
@@ -403,18 +411,112 @@ def item_square(recording: rr.RecordingStream, path: str, pose: Pose, width: flo
                   rr.LineStrips3D([corners], radii=0.002, colors=[colour], labels=[f"item {mm(width)}"]), static=True)  # fmt: skip
 
 
+def scene_of(trajectory: WaypointTrajectory) -> WaypointAction:
+    """Only what the scene draws, as the flat message the shared drawer reads: each waypoint's pose, name, label, jaw width and
+    moving-target velocity, and the sync target.
+
+    WHY not `trajectory.to_action()` (2026-12-05): that refuses whatever the flat message cannot hold (a claw angle before the
+    arm's, a segment's own joint limits, tolerances, impedance, a grasp), and a picture must never refuse its message. The
+    table and the hover values read the nested params themselves."""
+    return WaypointAction(
+        header=Header(frame_id=trajectory.frame_id), tool_frame=trajectory.params.tool_frame,
+        sync_target=trajectory.names[trajectory.sync_target_index()] if trajectory.sync_target_index() is not None else None,
+        waypoints=tuple(Waypoint(name=w.name, label=w.label, pose=w.pose.pose, gripper_width=w.params.hand.width,
+                                 target_velocity=w.params.point.sync_velocity,
+                                 sync_at_target_time=w.params.point.sync_at_target_time) for w in trajectory.waypoints),
+    )  # fmt: skip
+
+
+def scales(values: tuple[float, ...]) -> str:
+    return ", ".join(f"{v:g}" for v in values)
+
+
+def trajectory_table(trajectory: WaypointTrajectory, held: list[float | None]) -> str:
+    """One row per waypoint, every nested parameter (lengths in mm, angles in degrees), joints last."""
+    p = trajectory.params
+    arm_header = "arm joints (deg)" + (f": {', '.join(p.arm_joints)}" if p.arm_joints else "")
+    hand_header = "hand joints (deg)" + (f": {', '.join(p.hand_joints)}" if p.hand_joints else "")
+    head = ["#", "name", "label", "shape", "x (mm)", "y (mm)", "z (mm)", "rx (deg)", "ry (deg)", "rz (deg)", "jaw (mm)",
+            "item (mm)", "approach angle", "effort (N)", "to get here (s)", "sleep (s)", "blend (mm)", "max speed (m/s)",
+            "moving target (m/s)", "tol path/goal", "kp/kd scale", "own limits", arm_header, hand_header]  # fmt: skip
+    rows = ["| " + " | ".join(head) + " |", "|" + "---|" * len(head)]
+    for i, w in enumerate(trajectory.waypoints):
+        point, arm, hand, path = w.params.point, w.params.arm, w.params.hand, w.params.path
+        position = xyz(w.pose.pose)
+        r = w.pose.pose.orientation.to_euler()
+        jaw = number(hand.width, 1e3) if hand.width is not None else (f"({number(held[i], 1e3)})" if held[i] is not None else "")
+        grasp = hand.grasp
+        moving = "" if point.sync_velocity is None else f"{point.sync_speed:.3g}"
+        tol = arm.tol
+        # WHY degrees (Zach: angles shown in degrees, never rad): a PathTolerance is per-joint rad (or m on a prismatic joint)
+        tol_text = "" if tol.path_tol is None and tol.goal_tol is None else (
+            f"{number(tol.path_tol, DEG, 2) or '-'} / {number(tol.goal_tol, DEG, 2) or '-'} deg")
+        impedance = arm.joint_impedance
+        kp_kd = "" if not (impedance.kp_scale or impedance.kd_scale) else (
+            f"{scales(impedance.kp_scale) or '1'} / {scales(impedance.kd_scale) or '1'}")
+        own_limits = "yes" if arm.joint_limits is not None or hand.joint_limits is not None else ""
+        arm_angles = "" if arm.joint_angles is None else ", ".join(number(q, DEG) for q in arm.joint_angles)
+        hand_angles = "" if hand.joint_angles is None else ", ".join(number(q, DEG) for q in hand.joint_angles)
+        cells = [str(i), w.name, w.label or "", path.shape or "", number(position[0], 1e3), number(position[1], 1e3),
+                 number(position[2], 1e3), number(r[0], DEG), number(r[1], DEG), number(r[2], DEG), jaw,
+                 "" if grasp is None else number(grasp.object_width, 1e3), "" if grasp is None else f"{grasp.approach_angle:g}",
+                 number(hand.max_effort, 1.0, 3), number(arm.duration, 1.0, 2), number(arm.sleep_sec or None, 1.0, 2),
+                 number(path.blend_radius or None, 1e3), number(arm.max_speed, 1.0, 3), moving, tol_text, kp_kd, own_limits,
+                 arm_angles, hand_angles]  # fmt: skip
+        rows.append("| " + " | ".join(cells) + " |")
+    notes = [f"**{len(trajectory)} waypoints** in `{trajectory.frame_id or 'its frame'}`, tool `{p.tool_frame}`."]
+    notes.append("shape: PTP (every joint linear) or LIN (the tool on a straight line), empty = the generator decides. "
+                 "rx, ry, rz: the tool's roll, pitch, yaw (ROS fixed-axis X, Y, Z). Jaw in brackets: held from the waypoint before. "
+                 "item: the grasp's object_width, drawn as a square; approach angle 0 = along the grasp z, 1 = vertical. "
+                 "own limits: the waypoint tightens the trajectory's joint limits on its segment.")  # fmt: skip
+    return "\n\n".join(["\n".join(rows), " ".join(notes)])
+
+
+def trajectory_hover(i: int, w, held: float | None) -> rr.AnyValues:
+    """What a hover on waypoint `i`'s frame shows: every set nested parameter, in display units."""
+    point, arm, hand, path = w.params.point, w.params.arm, w.params.hand, w.params.path
+    position = xyz(w.pose.pose)
+    r = w.pose.pose.orientation.to_euler()
+    values = {"index": i, "waypoint": w.name, "label": w.label or "", "x_mm": round(float(position[0]) * 1e3, 2),
+              "y_mm": round(float(position[1]) * 1e3, 2), "z_mm": round(float(position[2]) * 1e3, 2),
+              "rx_deg": round(r[0] * DEG, 2), "ry_deg": round(r[1] * DEG, 2), "rz_deg": round(r[2] * DEG, 2)}  # fmt: skip
+    if held is not None:
+        values["jaw_mm"] = round(held * 1e3, 2)
+    for field_name, value in (("shape", path.shape), ("effort_N", hand.max_effort), ("to_get_here_s", arm.duration),
+                              ("max_speed_m_s", arm.max_speed)):
+        if value is not None:
+            values[field_name] = value
+    if arm.sleep_sec:
+        values["sleep_s"] = arm.sleep_sec
+    if path.blend_radius:
+        values["blend_mm"] = round(path.blend_radius * 1e3, 2)
+    if point.sync_velocity is not None:
+        values["moving_target_m_s"] = round(point.sync_speed, 4)
+    if hand.grasp is not None:
+        values["item_mm"] = round(hand.grasp.object_width * 1e3, 2)
+        values["approach_angle"] = hand.grasp.approach_angle
+    if arm.joint_angles is not None:
+        values["arm_joints_deg"] = [round(q * DEG, 2) for q in arm.joint_angles]
+    if hand.joint_angles is not None:
+        values["hand_joints_deg"] = [round(q * DEG, 2) for q in hand.joint_angles]
+    return rr.AnyValues(**values)
+
+
 @log.register
 def _(trajectory: WaypointTrajectory, name: str | None = None, *, recording: rr.RecordingStream) -> None:
-    # WHY through to_action(): the WaypointAction view already draws the path, the frames, the grippers and the table, and
-    # to_action() is lossless for everything it shows; the trajectory adds the item each grasp closes on
+    # WHY the WaypointAction view's scene (Zach, 2026-12-04/05: the table, hover values, grippers toggle, raw message), drawn
+    # from the nested params: the trajectory adds the item each grasp closes on and says shape PTP / LIN, not motion
     label = name or "WaypointTrajectory"
-    log(trajectory.to_action(), label, recording=recording)
+    scene = scene_of(trajectory)
+    held = held_widths(scene)
+    hovers = [trajectory_hover(i, w, held[i]) for i, w in enumerate(trajectory.waypoints)]
+    draw_waypoints(scene, label, hovers, trajectory_table(trajectory, held), recording=recording)
     base = f"world/{part(label)}"
     for i, w in enumerate(trajectory.waypoints):
         grasp = w.params.hand.grasp
         if grasp is not None:
             item_square(recording, f"{base}/items/{i}_{part(w.name)}", w.pose.pose, grasp.object_width)
-    log_as_text(trajectory, message_name(label), recording=recording)  # the raw message is the trajectory's, not the action's
+    log_as_text(trajectory, message_name(label), recording=recording)  # the raw message is the trajectory's own
 
 
 def sample_trajectory() -> WaypointTrajectory:
