@@ -3,9 +3,10 @@
 - GraspPose: a two-finger gripper drawn in the grasp frame at the closing width, the open (pre-grasp)
   width as faint fingers, the approach as an arrow into the palm, coloured by score; one label.
 - Waypoint: the tool frame, the jaws when it sets a width, the moving target's velocity; one label.
-- WaypointAction: the tool path as arrows in order (blue at the start to orange at the end), a small
-  frame and a hover dot (every parameter) at each waypoint, the gripper at the width it holds there (all under
-  `grippers`, one toggle), one numbered label per place the tool stops, and a table of every waypoint's parameters.
+- WaypointAction: the tool path as arrows in order (blue at the start to orange at the end), a 6-DOF frame (an
+  x/y/z red/green/blue triad that carries every parameter on hover) at each waypoint, the gripper at the width it
+  holds there (all under `grippers`, one toggle), one numbered label per place the tool stops, a table of every
+  waypoint's parameters (x/y/z in mm, rx/ry/rz in degrees) and the raw message beside it.
 - NamedPose: a card (name, group, what it is for, each joint in degrees with its tolerance, why); a
   Cartesian pose also draws its tool frame, labelled, in the 3D scene.
 - AllowedCollisionMatrix: the matrix as a picture, each skipped pair coloured by its reason (class
@@ -60,7 +61,7 @@ from robot_msgs.sensor import JointState
 from robot_msgs.shape import Mesh, Plane, SolidPrimitive
 from robot_msgs.std import Header
 
-from robot_msg_viz._engine import log, part
+from robot_msg_viz._engine import log, log_as_text, part
 from robot_msg_viz.registry import TypeView, register
 from robot_msg_viz.views._common import DEG, origin_triad
 from robot_msg_viz.views.shape import shaded
@@ -127,6 +128,19 @@ def jaws(recording: rr.RecordingStream, path: str, width: float, colour, radius:
         [[-half, 0.0, 0.0], [-half, 0.0, -FINGER_DEPTH], [half, 0.0, -FINGER_DEPTH], [half, 0.0, 0.0]],
     ]
     recording.log(path, rr.LineStrips3D(strips, radii=radius, colors=[colour]), static=True)
+
+
+AXIS_RGB = ((230, 40, 40), (40, 170, 60), (40, 90, 230))  # x, y, z: red, green, blue
+WAYPOINT_AXES = 0.035  # m: a waypoint's triad (Zach, 2026-12-05: 30-40 mm)
+
+
+def triad(length: float = WAYPOINT_AXES) -> rr.Arrows3D:
+    """A frame's x/y/z axes as red/green/blue arrows from its origin, in its own coordinates.
+
+    WHY arrows and not rr.TransformAxes3D: an arrow is an instance the viewer can hover, so the values logged beside it
+    (rr.AnyValues) show on the frame itself; TransformAxes3D is not pickable.
+    """
+    return rr.Arrows3D(vectors=np.eye(3) * length, colors=list(AXIS_RGB), radii=rr.Radius.ui_points(1.5))
 
 
 def label(recording: rr.RecordingStream, path: str, position, text: str, colour=FAINT) -> None:
@@ -284,30 +298,35 @@ def action_table(action: WaypointAction) -> str:
     """One row per waypoint, every parameter the message carries (lengths in mm, angles in degrees)."""
     names = joint_names(action)
     joints_header = "joints (deg)" + (f": {', '.join(names)}" if names else "")
-    head = ["#", "name", "label", "motion", "x (mm)", "y (mm)", "z (mm)", "jaw (mm)", "effort (N)", "to get here (s)",
+    head = ["#", "name", "label", "motion", "x (mm)", "y (mm)", "z (mm)", "rx (deg)", "ry (deg)", "rz (deg)", "jaw (mm)", "effort (N)", "to get here (s)",
             "dwell (s)", "blend (mm)", "max speed (m/s)", "moving target (m/s)", joints_header]
     rows = ["| " + " | ".join(head) + " |", "|" + "---|" * len(head)]
     held = held_widths(action)
     for i, w in enumerate(action.waypoints):
         p = xyz(w.pose)
+        r = w.pose.orientation.to_euler()
         jaw = number(w.gripper_width, 1e3) if w.gripper_width is not None else (f"({number(held[i], 1e3)})" if held[i] is not None else "")
         moving = "" if w.target_velocity is None else f"{float(np.linalg.norm(w.target_velocity.as_array())):.3g}"
         joints = "" if w.joints is None else ", ".join(number(q, DEG) for q in w.joints)
-        cells = [str(i), w.name, w.label or "", w.motion or "", number(p[0], 1e3), number(p[1], 1e3), number(p[2], 1e3), jaw,
+        cells = [str(i), w.name, w.label or "", w.motion or "", number(p[0], 1e3), number(p[1], 1e3), number(p[2], 1e3),
+                 number(r[0], DEG), number(r[1], DEG), number(r[2], DEG), jaw,
                  number(w.gripper_max_effort, 1.0, 3), number(w.duration, 1.0, 2), number(w.dwell or None, 1.0, 2),
                  number(w.blend_radius or None, 1e3), number(w.max_speed, 1.0, 3), moving, joints]
         rows.append("| " + " | ".join(cells) + " |")
     notes = [f"**{len(action.waypoints)} waypoints** in `{action.header.frame_id or 'its frame'}`, tool `{action.tool_frame}`."]
-    notes.append("Jaw in brackets: held from the waypoint before (the message leaves it unset). Hover a waypoint's dot in the 3D view "
+    notes.append("rx, ry, rz: the tool's roll, pitch, yaw (ROS fixed-axis X, Y, Z). "
+                 "Jaw in brackets: held from the waypoint before (the message leaves it unset). Hover a waypoint's frame in the 3D view "
                  "for the same values; hide the jaws with the eye on `grippers` in the blueprint panel.")
     return "\n\n".join(["\n".join(rows), " ".join(notes)])
 
 
 def hover_values(i: int, w: Waypoint, held: float | None) -> rr.AnyValues:
-    """What a hover (or a click) on waypoint `i`'s dot shows: every parameter, in display units."""
+    """What a hover (or a click) on waypoint `i`'s frame shows: every parameter, in display units."""
     p = xyz(w.pose)
+    r = w.pose.orientation.to_euler()
     values = {"index": i, "waypoint": w.name, "label": w.label or "", "x_mm": round(float(p[0]) * 1e3, 2),
-              "y_mm": round(float(p[1]) * 1e3, 2), "z_mm": round(float(p[2]) * 1e3, 2)}
+              "y_mm": round(float(p[1]) * 1e3, 2), "z_mm": round(float(p[2]) * 1e3, 2), "rx_deg": round(r[0] * DEG, 2),
+              "ry_deg": round(r[1] * DEG, 2), "rz_deg": round(r[2] * DEG, 2)}
     if held is not None:
         values["jaw_mm"] = round(held * 1e3, 2)
     for field_name, value in (("motion", w.motion), ("effort_N", w.gripper_max_effort), ("to_get_here_s", w.duration),
@@ -329,6 +348,8 @@ def _(action: WaypointAction, name: str | None = None, *, recording: rr.Recordin
     # associated with each waypoint, or show them on hover ... Also a toggle to show the gripper at each waypoint with its opening
     # size"; his bam_msgs GraspPath drew Path + a gripper per waypoint): the grippers live under one entity, `grippers`, so its
     # eye in the blueprint panel is the toggle; a waypoint that leaves the width unset is drawn at the width it holds there.
+    # WHY a bare triad per waypoint, no dot (Zach, 2026-12-05: the balls "distract" him): a waypoint is a 6-DOF frame, so it is
+    # drawn as one, and its hover values ride on the triad's arrows; the stop labels keep a zero-size anchor, a label and no ball.
     label = name or "WaypointAction"
     base = f"world/{part(label)}"
     count = len(action.waypoints)
@@ -343,8 +364,7 @@ def _(action: WaypointAction, name: str | None = None, *, recording: rr.Recordin
         ), static=True)  # fmt: skip
     for i, w in enumerate(action.waypoints):
         segment = f"{i}_{part(w.name)}"
-        tool_frame(recording, f"{base}/{segment}", w.pose, axes=0.025)
-        recording.log(f"{base}/points/{segment}", rr.Points3D([points[i]], radii=0.003, colors=[colours[i]]),
+        recording.log(f"{base}/{segment}", rr.Transform3D(translation=xyz(w.pose), quaternion=xyzw(w.pose)), triad(),
                       hover_values(i, w, held[i]), static=True)  # fmt: skip
         if held[i] is not None:
             tool_frame(recording, f"{base}/grippers/{segment}", w.pose, axes=0.0)
@@ -359,17 +379,25 @@ def _(action: WaypointAction, name: str | None = None, *, recording: rr.Recordin
         if catch in indices and action.waypoints[catch].target_velocity is not None:
             text += f" · {moving_text(action.waypoints[catch].target_velocity)}"
             text += ", caught here" if sync is not None else ""
-        recording.log(f"{base}/labels/{k}", rr.Points3D([at], radii=0.004, colors=[colours[indices[0]]],
-                                                        labels=[text]), static=True)  # fmt: skip
+        recording.log(f"{base}/labels/{k}", rr.Points3D([at], radii=0.0, colors=[colours[indices[0]]], labels=[text],
+                                                        show_labels=True), static=True)  # fmt: skip
     if catch is not None and action.waypoints[catch].target_velocity is not None:
         velocity_arrow(recording, f"{base}/target_velocity", points[catch], action.waypoints[catch].target_velocity)
     recording.log(f"notes/{part(label)}", rr.TextDocument(action_table(action), media_type=rr.MediaType.MARKDOWN), static=True)
+    # WHY the raw message too (Zach, 2026-12-05: he wants to see the message itself): the stock text every message falls back
+    # to, so it reads the same as any type without a picture
+    log_as_text(action, message_name(label), recording=recording)
     origin_triad(recording, length=0.1)
 
 
+def message_name(name: str) -> str:
+    return f"{name} message"
+
+
 def action_views(name: str) -> list[rrb.View]:
-    """The 3D scene beside the per-waypoint table."""
-    return [*world(name), rrb.TextDocumentView(origin=f"/notes/{part(name)}", name=f"{name} waypoints")]
+    """The 3D scene beside the per-waypoint table and, under it, the raw message."""
+    return [*world(name), rrb.TextDocumentView(origin=f"/notes/{part(name)}", name=f"{name} waypoints"),
+            rrb.TextDocumentView(origin=f"/notes/{part(message_name(name))}", name=message_name(name))]
 
 
 def sample_action() -> WaypointAction:
@@ -416,8 +444,8 @@ def sample_action() -> WaypointAction:
 
 register(TypeView(
     type=WaypointAction,
-    summary="The tool path in order (blue start to orange end) with a dot, a frame and the gripper at its width at each "
-            "waypoint (the grippers one toggle), every parameter in a table beside it and on hover.",
+    summary="The tool path in order (blue start to orange end) with a 6-DOF frame and the gripper at its width at each "
+            "waypoint (the grippers one toggle), every parameter in a table beside it and on hover, and the raw message.",
     sample=sample_action,
     views=action_views,
     code="viz.show(action)                             # the request alone\n"

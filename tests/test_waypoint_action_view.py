@@ -80,14 +80,52 @@ def test_the_table_view_is_part_of_the_layout():
     assert any(isinstance(v, rrb.Spatial3DView) for v in views)
 
 
-def test_each_waypoint_carries_its_parameters_for_hover():
+def test_each_waypoint_is_a_hoverable_frame_with_no_ball():
+    # Zach 2026-12-05: "remove the balls ... a 6-DOF transform frame only", hover on the frame itself
     action = sample()
     spy = logged(action)
     for i, w in enumerate(action.waypoints):
-        rows = spy.at(f"world/pick/points/{i}_")
-        assert rows, f"waypoint {i} has no hover point"
-        kinds = {type(a).__name__ for _, archetypes in rows for a in archetypes}
-        assert "Points3D" in kinds and "AnyValues" in kinds, kinds
+        rows = [row for row in spy.at(f"world/pick/{i}_") if row[0].count("/") == 2]
+        assert rows, f"waypoint {i} has no frame"
+        archetypes = [a for _, row in rows for a in row]
+        kinds = {type(a).__name__ for a in archetypes}
+        assert {"Transform3D", "Arrows3D", "AnyValues"} <= kinds, kinds
+        arrows = next(a for a in archetypes if isinstance(a, rr.Arrows3D))
+        vectors = arrows.vectors.as_arrow_array().to_pylist()
+        assert len(vectors) == 3
+        lengths = [math.dist((0, 0, 0), v) for v in vectors]
+        assert all(0.030 <= length <= 0.040 for length in lengths), lengths
+        colours = [c for c in arrows.colors.as_arrow_array().to_pylist()]
+        rgb = [((c >> 24) & 255, (c >> 16) & 255, (c >> 8) & 255) for c in colours]
+        assert [max(range(3), key=lambda k: c[k]) for c in rgb] == [0, 1, 2], rgb  # x red, y green, z blue
+    for path, archetypes in spy.at("world/pick/"):
+        for archetype in archetypes:
+            if isinstance(archetype, rr.Points3D) and archetype.radii is not None:
+                radii = archetype.radii.as_arrow_array().to_pylist()
+                assert all(r <= 0.0 for r in radii), f"a ball at {path}: {radii}"
+
+
+def test_the_table_has_rx_ry_rz_in_degrees_after_xyz_and_joints_last():
+    action = sample()
+    table = text_of(logged(action).at("notes/pick")[0][1])
+    head = [cell.strip() for cell in table.splitlines()[0].strip("|").split("|")]
+    z = head.index("z (mm)")
+    assert head[z + 1:z + 4] == ["rx (deg)", "ry (deg)", "rz (deg)"], head
+    assert head[-1].startswith("joints (deg)"), head
+    first = table.splitlines()[2]
+    roll, pitch, yaw = (math.degrees(a) for a in action.waypoints[0].pose.orientation.to_euler())
+    cells = [cell.strip().replace("−", "-") for cell in first.strip("|").split("|")]
+    assert [float(c) for c in cells[z + 1:z + 4]] == [round(roll, 1), round(pitch, 1), round(yaw, 1)], cells
+
+
+def test_the_raw_message_sits_beside_the_table():
+    action = sample()
+    spy = logged(action)
+    raw = spy.at("notes/pick_message")
+    assert raw, "no raw message under /notes/pick_message"
+    assert repr(action) in text_of(raw[0][1])
+    views = viz.view_for(WaypointAction).views("pick")
+    assert any(isinstance(v, rrb.TextDocumentView) and str(v.origin) == "/notes/pick_message" for v in views)
 
 
 def test_the_grippers_are_one_subtree_with_a_jaw_per_width():

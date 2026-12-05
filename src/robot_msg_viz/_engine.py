@@ -42,6 +42,14 @@ def log(msg: Any, name: str | None = None, *, recording: rr.RecordingStream) -> 
     getattr(stock, "_PATHS", {}).pop(id(getattr(recording, "_inner", None)), None)
 
 
+def log_as_text(msg: Any, name: str, *, recording: rr.RecordingStream) -> None:
+    """The message itself, as robot_msgs' stock fallback shows any message it cannot draw (its repr, under
+    `/notes/<name>`), for a view that wants the raw message beside its own picture."""
+    stock.log.dispatch(object)(msg, name, recording=recording)
+    getattr(stock, "_PATHS", {}).pop(id(recording), None)  # WHY: as in log() above
+    getattr(stock, "_PATHS", {}).pop(id(getattr(recording, "_inner", None)), None)
+
+
 def has_dedicated_logger(message_type: type) -> bool:
     """True when some logger (ours or the stock one) draws this type, not the repr-as-text fallback."""
     if log.dispatch(message_type) is not log.dispatch(object):
