@@ -59,6 +59,7 @@ from robot_msgs.manipulation import (
 )
 from robot_msgs.sensor import JointState
 from robot_msgs.shape import Mesh, Plane, SolidPrimitive
+from robot_msgs.trajectory import WaypointTrajectory
 from robot_msgs.std import Header
 
 from robot_msg_viz._engine import log, log_as_text, part
@@ -78,6 +79,7 @@ VELOCITY = (20, 150, 140)
 LABEL_DOT = 0.002  # m: a label's anchor point
 # A viridis-like ramp for a score in [0, 1], trimmed at both ends so the lowest still reads on a dark
 # canvas and the highest on a light one.
+ITEM = (200, 80, 60)  # the item a grasp closes on: warm, apart from the jaws' blues
 SCORE_RAMP = ((72, 35, 116), (49, 104, 142), (33, 145, 140), (53, 183, 121), (144, 200, 40))
 
 
@@ -390,6 +392,48 @@ def _(action: WaypointAction, name: str | None = None, *, recording: rr.Recordin
     origin_triad(recording, length=0.1)
 
 
+def item_square(recording: rr.RecordingStream, path: str, pose: Pose, width: float, colour=ITEM) -> None:
+    """The item a grasp closes on, as a square `width` on a side in the tool frame's x/y plane, centred on the tool origin.
+
+    WHY a square of object_width (Zach, 2026-12-05): the waypoint view showed the jaws' widths but not the item they close on,
+    so an open width far wider than the item (70 mm on a 25 mm vial) did not read at a glance."""
+    half = width / 2.0
+    corners = np.array([[-half, -half, 0.0], [half, -half, 0.0], [half, half, 0.0], [-half, half, 0.0], [-half, -half, 0.0]])
+    recording.log(path, rr.Transform3D(translation=xyz(pose), quaternion=xyzw(pose)),
+                  rr.LineStrips3D([corners], radii=0.002, colors=[colour], labels=[f"item {mm(width)}"]), static=True)  # fmt: skip
+
+
+@log.register
+def _(trajectory: WaypointTrajectory, name: str | None = None, *, recording: rr.RecordingStream) -> None:
+    # WHY through to_action(): the WaypointAction view already draws the path, the frames, the grippers and the table, and
+    # to_action() is lossless for everything it shows; the trajectory adds the item each grasp closes on
+    label = name or "WaypointTrajectory"
+    log(trajectory.to_action(), label, recording=recording)
+    base = f"world/{part(label)}"
+    for i, w in enumerate(trajectory.waypoints):
+        grasp = w.params.hand.grasp
+        if grasp is not None:
+            item_square(recording, f"{base}/items/{i}_{part(w.name)}", w.pose.pose, grasp.object_width)
+    log_as_text(trajectory, message_name(label), recording=recording)  # the raw message is the trajectory's, not the action's
+
+
+def sample_trajectory() -> WaypointTrajectory:
+    """sample_action's pick as a WaypointTrajectory whose pre-grasp and close carry a GraspParams for a 25 mm vial."""
+    from robot_msgs.trajectory import GraspParams, HandParams
+
+    trajectory = sample_action().to_trajectory()
+    grasp = GraspParams.for_item(0.025, object_id="vial")
+    waypoints = []
+    for w in trajectory.waypoints:
+        if w.params.label in ("pre_grasp", "close"):
+            hand = w.params.hand
+            hand = HandParams(width=hand.width, max_effort=hand.max_effort, joint_angles=hand.joint_angles,
+                              joint_limits=hand.joint_limits, grasp=grasp)
+            w = w.replace(params=w.params.replace(hand=hand))
+        waypoints.append(w)
+    return trajectory.replace(waypoints=tuple(waypoints))
+
+
 def message_name(name: str) -> str:
     return f"{name} message"
 
@@ -441,6 +485,16 @@ def sample_action() -> WaypointAction:
         ),
     )  # fmt: skip
 
+
+register(TypeView(
+    type=WaypointTrajectory,
+    summary="The WaypointAction view of the request plus, at each waypoint whose hand carries a GraspParams, the item as a "
+            "square of its object_width.",
+    sample=sample_trajectory,
+    views=action_views,
+    code="viz.show(trajectory)",
+    tags=("3d", "text"),
+))  # fmt: skip
 
 register(TypeView(
     type=WaypointAction,
