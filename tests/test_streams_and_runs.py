@@ -57,6 +57,19 @@ def test_two_servo_streams_overlay_on_the_same_plots_with_distinct_colours_and_l
     assert origins.count("/positions") == 1
 
 
+def test_a_new_recording_never_inherits_a_dead_ones_sources():
+    # CPython reuses a freed object's id: a stale entry under the new recording's id must not shift its first source
+    from robot_msg_viz.views import streams
+
+    class Rec:
+        pass
+
+    fresh = Rec()
+    streams._SOURCES[(id(fresh), "")] = (lambda: None, ["sim", "real"])  # what a freed recording at this address left
+    assert streams.source_index(fresh, "real") == 0
+    assert streams.source_index(fresh, "sim") == 1 and streams.source_index(fresh, "real") == 0
+
+
 def test_a_lone_stream_keeps_the_joint_colours():
     capture = Capture()
     log(s.servo_states("real"), recording=capture)

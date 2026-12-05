@@ -36,6 +36,7 @@ from __future__ import annotations
 # WHY empty: this module registers its TypeViews on import; its functions are helpers, not API (see compare.py).
 __all__: list[str] = []
 
+import weakref
 from collections.abc import Sequence
 from typing import Any
 
@@ -76,14 +77,28 @@ from robot_msg_viz.views.trajectory import (
 
 # ── shared: shades per source, the page, the notes ───────────────────────────────────────────────────────────────────
 
-_SOURCES: dict[tuple[int, str], list[str]] = {}
+_SOURCES: dict[tuple[int, str], tuple[Any, list[str]]] = {}
 _SOURCES_KEPT = 256  # recordings remembered (a long session would otherwise grow the table forever)
+
+
+def _alive(recording: Any) -> Any:
+    """Something that tells, later, whether `recording` is still this very object: a weak reference when it takes one."""
+    try:
+        return weakref.ref(recording)
+    except TypeError:  # no weak references: hold it (at most _SOURCES_KEPT of them)
+        return lambda: recording
 
 
 def source_index(recording: Any, leaf: str, root: str = "") -> int:
     """0 for the first source logged under `root` into this recording, 1 for the next, … (the same leaf keeps its)."""
-    key = (id(getattr(recording, "_inner", recording)), root)
-    seen = _SOURCES.setdefault(key, [])
+    target = getattr(recording, "_inner", recording)
+    key = (id(target), root)
+    # WHY the identity check (2026-12-05, CI flake on test_a_lone_stream_keeps_the_joint_colours): CPython reuses a freed
+    # object's id, so a new recording could inherit a dead one's sources and draw its first source in the second shade
+    held = _SOURCES.get(key)
+    if held is None or held[0]() is not target:
+        held = _SOURCES[key] = (_alive(target), [])
+    seen = held[1]
     if leaf not in seen:
         seen.append(leaf)
     while len(_SOURCES) > _SOURCES_KEPT:
